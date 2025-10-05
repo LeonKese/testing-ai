@@ -1,0 +1,960 @@
+{
+  "exportedAt": "2025-10-05T15:41:48.851813Z",
+  "n8nVersion": "1.60.0",
+  "workflows": [
+    {
+      "name": "BLX_Main_Telegram_Deals",
+      "nodes": [
+        {
+          "parameters": {
+            "updates": [
+              "message",
+              "callback_query"
+            ]
+          },
+          "name": "Telegram Trigger",
+          "type": "n8n-nodes-base.telegramTrigger",
+          "typeVersion": 1,
+          "position": [
+            -1200,
+            0
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst get = (o,p, d=undefined)=>p.split('.').reduce((a,k)=> (a && a[k]!==undefined)? a[k] : d, o);\nconst msg = $json.message || {};\nconst cb  = $json.callback_query || {};\n\nconst out = {};\nout.username = get(msg,'from.username', get(cb, 'from.username', ''));\nout.chat_id  = get(msg,'chat.id', get(cb,'message.chat.id',''));\nout.message_id = get(msg,'message_id', get(cb,'message.message_id',''));\nout.text = get(msg,'text', '');\nout.isCallback = Boolean(cb.data);\nout.callback_data = cb.data || '';\nout.client_chat_id = out.chat_id;\n\n// ---- Constants (edit here or override in upstream) ----\nout.SHEET_ID = $json.SHEET_ID || \"PUT_GOOGLE_SHEETS_ID_HERE\";\nout.SHEET_DEALS = $json.SHEET_DEALS || \"Deals Pipeline\";\nout.SHEET_RATES = $json.SHEET_RATES || \"Market Rates\";\nout.SHEET_SESS  = $json.SHEET_SESS || \"Sessions\";\nout.EXECUTOR_USERNAME = $json.EXECUTOR_USERNAME || \"Leontii\";\nout.CLIENT_USERNAME_DEFAULT = $json.CLIENT_USERNAME_DEFAULT || \"sagixetra\";\nout.PUBLIC_DISCOUNT_RUB = Number($json.PUBLIC_DISCOUNT_RUB ?? 0.1);\nout.DEFAULT_TTL_MIN = Number($json.DEFAULT_TTL_MIN ?? 20);\nout.DEFAULT_MARKUP_BP = Number($json.DEFAULT_MARKUP_BP ?? 0);\nout.WEEKEND_BP = Number($json.WEEKEND_BP ?? 0);\nout.DEFAULT_CITY = $json.DEFAULT_CITY || \"Istanbul\";\nout.EXECUTOR_CHAT_ID = $json.EXECUTOR_CHAT_ID || \"PUT_EXECUTOR_CHAT_ID_HERE\";\n\nfunction kb(rows) { return JSON.stringify(rows); }\nout.kb_main = kb([\n  [{text:\"TRY 🇹🇷\", callback_data:\"ccy=TRY\"},{text:\"USD 💵\", callback_data:\"ccy=USD\"},{text:\"EUR 💶\", callback_data:\"ccy=EUR\"},{text:\"RUB 🇷🇺\", callback_data:\"ccy=RUB\"}],\n  [{text:\"Стамбул сегодня\", callback_data:\"when=today\"},{text:\"Стамбул завтра\", callback_data:\"when=tomorrow\"}]\n]);\n\nreturn out;\n"
+          },
+          "id": "Normalize_id",
+          "name": "Normalize",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -980,
+            0
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst u = $json.username || \"\";\nconst t = ($json.text || $json.callback_data || \"\").toLowerCase();\nconst isClient = (u === $json.CLIENT_USERNAME_DEFAULT) || t.includes('aed') || t.includes('дирхам');\nconst isExec = (u === $json.EXECUTOR_USERNAME);\nif (isClient) {\n  return [{...$json, route:\"client\"}];\n} else if (isExec) {\n  return [null, {...$json, route:\"executor\"}];\n}\nreturn [null,null, {...$json, route:\"default\"}];\n"
+          },
+          "id": "Route_id",
+          "name": "Route",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -780,
+            0
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nfunction pad(n){return n<10?'0'+n:''+n;}\nconst d=new Date();\nconst id=`DL-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;\nreturn {\n  ...$json,\n  deal_id:id,\n  created_at: d.toISOString().replace('T',' ').slice(0,19),\n  status:\"collecting\"\n};\n"
+          },
+          "id": "Generate_Deal_ID_id",
+          "name": "Generate Deal ID",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -580,
+            -220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst text = `Чтобы рассчитать обмен AED→наличные, уточню пару вещей:\n• Сколько AED отправляете ИЛИ какую сумму хотите получить (и в какой валюте)?\n• Где выдача наличных (город)?\n• В какой валюте нужда (TRY/USD/EUR/RUB)?\n• Когда удобно (сегодня/завтра, время)?\n\nНужен паспорт/ID для подтверждения личности.`;\nreturn {...$json, text_to_send: text, inline_keyboard: $json.kb_main};\n"
+          },
+          "id": "Compose_Ask_id",
+          "name": "Compose Ask",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -380,
+            -220
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Ask Client",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            -180,
+            -220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst out = {...$json};\nout.update = {};\nconst txt = ($json.text || \"\").toLowerCase();\nconst cb = ($json.callback_data || \"\").toLowerCase();\n\nif (cb.startsWith('ccy=')) { out.update.cash_ccy = cb.split('=')[1].toUpperCase(); }\nif (cb.startsWith('when=')) { out.update.when = cb.split('=')[1]; }\n\nconst num = ($json.text||\"\").match(/(\\d[\\d\\s.,]*)/);\nif (num) {\n  let v = num[1].replace(/\\s/g,'').replace(',','.');\n  const n = parseFloat(v);\n  if (!isNaN(n)) {\n    if (txt.includes('aed')) out.update.amount_in_aed = n;\n    else out.update.amount_out_cash = n;\n  }\n}\nreturn out;\n"
+          },
+          "id": "Parse_Callback/Amount_id",
+          "name": "Parse Callback/Amount",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -580,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nreturn {\n  ...$json,\n  sheet_range: `${$json.SHEET_DEALS}!A1:Q1000`,\n};\n"
+          },
+          "id": "Prepare_Deals_Read_id",
+          "name": "Prepare Deals Read",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -380,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "read",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "options": {}
+          },
+          "name": "Read Deals",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            -180,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst base = $items(0)[0].json;\nconst data = $items(1)[0].json.data;\nconst headers = data[0];\nconst rows = data.slice(1);\nfunction rowObj(r){ const o={}; headers.forEach((h,i)=>o[h]=r[i]); return o; }\nconst idx = rows.findIndex(r => r[0] === (base.open_deal?.deal_id || base.deal_id));\nlet target = idx >= 0 ? rowObj(rows[idx]) : null;\nif (!target) { return { ...base, nothing_to_update: true }; }\nObject.assign(target, base.update);\nif (!target.city_cash && base.DEFAULT_CITY) target.city_cash = base.DEFAULT_CITY;\nconst updated = headers.map(h => String(target[h] ?? ''));\nconst rowIndex = idx + 2;\nreturn {\n  ...base,\n  sheet_range: `${base.SHEET_DEALS}!A${rowIndex}:Q${rowIndex}`,\n  row_values: updated,\n  row_headers: headers\n};\n"
+          },
+          "id": "Update_Row_Build_id",
+          "name": "Update Row Build",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            20,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "update",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "keyRow": 1,
+            "options": {
+              "valueInputMode": "RAW"
+            }
+          },
+          "name": "Write Deal Update",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            220,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nlet sheet = $json.SHEET_DEALS;\nconst r = {\n  deal_id: $json.deal_id,\n  created_at: $json.created_at,\n  client_tg: '@'+$json.CLIENT_USERNAME_DEFAULT,\n  chat_id: String($json.chat_id||\"\"),\n  intent: 'AED→CASH',\n  city_cash: $json.DEFAULT_CITY,\n  cash_ccy: '',\n  amount_out_cash: '',\n  amount_in_aed: '',\n  path: '',\n  cost_rate: '',\n  client_rate: '',\n  public_rate: '',\n  ttl_min: $json.DEFAULT_TTL_MIN,\n  status: $json.status,\n  executor: $json.EXECUTOR_USERNAME,\n  comment: ''\n};\nconst headers = [\"deal_id\",\"created_at\",\"client_tg\",\"chat_id\",\"intent\",\"city_cash\",\"cash_ccy\",\"amount_out_cash\",\"amount_in_aed\",\"path\",\"cost_rate\",\"client_rate\",\"public_rate\",\"ttl_min\",\"status\",\"executor\",\"comment\"];\nconst values = headers.map(h => r[h]);\nreturn {\n  ...$json,\n  sheet_range: `${sheet}!A1:Q1`,\n  row_headers: headers,\n  row_values: values\n};\n"
+          },
+          "id": "Prepare_Append_id",
+          "name": "Prepare Append",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -580,
+            -420
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "append",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "options": {
+              "valueInputMode": "RAW"
+            },
+            "keyRow": 1
+          },
+          "name": "Append New Deal",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            -380,
+            -420
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst d = $json;\nconst text = `Новый запрос ${d.deal_id} от @${d.CLIENT_USERNAME_DEFAULT}:\nAED (безнал) → ${d.update?.cash_ccy || 'RUB'} (нал), ${d.DEFAULT_CITY}\nЦели: amount_out_cash=${d.update?.amount_out_cash||''} / amount_in_aed=${d.update?.amount_in_aed||''}\n\nНужны курсы (ответ в виде строк):\nAEDUSDT 3.683 fee 1.2\nUSDT${(d.update?.cash_ccy||'RUB')} 82.3 city ${d.DEFAULT_CITY} cash\n\nУкажи также ${d.deal_id} в сообщении.`;\nreturn {...$json, text_to_send: text, to_chat_id: $json.EXECUTOR_CHAT_ID};\n"
+          },
+          "id": "Compose_Exec_Ping_id",
+          "name": "Compose Exec Ping",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            420,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Ping Executor",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            620,
+            -20
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nfunction parseLines(text) {\n  const items = [];\n  const lines = text.split(/\\n+/);\n  for (const Lraw of lines) {\n    const L = Lraw.trim();\n    if (!L) continue;\n    const mDeal = L.match(/(DL-\\d{14})/);\n    if (mDeal) items.push({kind:'deal_id', value: mDeal[1]});\n\n    const out = {\n      corridor: null, city: \"\", type: \"\", executor: \"Leontii\",\n      rate: null, fee_pct: 0, fee_fixed: 0, notes: \"\"\n    };\n    const m = L.match(/^(AEDUSDT|USDTTRY|USDTUSD|USDT[A-Z]{3}|USDTRY)/i);\n    if (!m) continue;\n    const c = m[1].toUpperCase();\n    if (c === \"AEDUSDT\") out.corridor = \"AED→USDT\";\n    else if (c === \"USDTRY\" || c === \"USDTTRY\") out.corridor = \"USDT→TRY\";\n    else if (c === \"USDTUSD\") out.corridor = \"USDT→USD\";\n    else if (c.startsWith(\"USDT\")) out.corridor = \"USDT→\" + c.slice(4);\n\n    const rate = L.match(/(\\d+([.,]\\d+)?)/);\n    if (rate) out.rate = parseFloat(rate[1].replace(\",\", \".\"));\n\n    const feePct = L.match(/fee\\s+(\\d+([.,]\\d+)?)/i);\n    if (feePct) out.fee_pct = parseFloat(feePct[1].replace(\",\", \".\"));\n\n    const feeFix = L.match(/fee_fixed\\s+(\\d+([.,]\\d+)?)/i);\n    if (feeFix) out.fee_fixed = parseFloat(feeFix[1].replace(\",\", \".\"));\n\n    const city = L.match(/city\\s+([A-Za-zА-Яа-яİıŞşĞğÜüÖöÇç\\-]+)/i);\n    if (city) out.city = city[1];\n\n    if (/cash/i.test(L)) out.type = \"cash\";\n    if (/bank/i.test(L)) out.type = out.type || \"bank\";\n\n    items.push({kind:'rate', value: out});\n  }\n  return items;\n}\n\nconst text = $json.text || $json.callback_data || '';\nconst parsed = parseLines(text);\nreturn { ...$json, parsed };\n"
+          },
+          "id": "Parse_Rate_Command_id",
+          "name": "Parse Rate Command",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -580,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst items = [];\nconst parsed = $json.parsed || [];\nconst now = new Date().toISOString().replace('T',' ').slice(0,19);\nfor (const p of parsed) {\n  if (p.kind==='rate') {\n    const r = p.value;\n    const headers = [\"timestamp_utc\",\"corridor\",\"city\",\"type (cash/bank)\",\"executor\",\"rate\",\"fee_pct\",\"fee_fixed\",\"min_amount\",\"max_amount\",\"notes\"];\n    const values = [\n      now, r.corridor, r.city, r.type || 'bank', r.executor || 'Leontii',\n      String(r.rate ?? ''), String(r.fee_pct ?? ''), String(r.fee_fixed ?? ''), '', '', r.notes||''\n    ];\n    items.push({json:{ ...$json, sheet_range: `${$json.SHEET_RATES}!A1:K1`, row_headers: headers, row_values: values }});\n  }\n}\nif (items.length===0) return { ...$json, no_rates:true };\nreturn items;\n"
+          },
+          "id": "Prepare_Market_Rates_Append_Rows_id",
+          "name": "Prepare Market Rates Append Rows",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -380,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "append",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "options": {
+              "valueInputMode": "RAW"
+            },
+            "keyRow": 1
+          },
+          "name": "Append Market Rates",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            -180,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst rows = $items();\nconst headers = rows[0].json.data[0];\nconst all = rows[0].json.data.slice(1);\nfunction rowToObj(r){ const o={}; headers.forEach((h,i)=>o[h]=r[i]); return o; }\nconst matching = all.map(rowToObj).filter(r =>\n  (r.client_tg === '@'+$json.CLIENT_USERNAME_DEFAULT || r.client_tg === $json.CLIENT_USERNAME_DEFAULT || r.chat_id === String($json.chat_id)) &&\n  [\"collecting\",\"need_pricing\",\"priced\"].includes(r.status)\n);\nmatching.sort((a,b)=> (a.created_at<b.created_at?1:-1));\nconst current = matching[0] || null;\nreturn {...$json, open_deal: current};\n"
+          },
+          "id": "Find_Open_Deal_id",
+          "name": "Find Open Deal",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            20,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "read",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "options": {}
+          },
+          "name": "Read Market Rates",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            220,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nfunction last(rows, pred) { for (let i = rows.length - 1; i >= 0; i--) { if (pred(rows[i])) return rows[i]; } return null; }\nfunction round(v, d){ const m = Math.pow(10,d); return Math.round(Number(v)*m)/m; }\n\nconst base = $items(0)[0].json;\nconst data = $items(1)[0].json.data;\nconst headers = data[0];\nconst rowsData = data.slice(1);\nconst rows = rowsData.map(r => { const o={}; headers.forEach((h,i)=>o[h]=r[i]); return o; });\nconst deal = base.open_deal || base;\nconst cashCcy = deal.cash_ccy || base.update?.cash_ccy || \"RUB\";\nconst city = deal.city_cash || base.DEFAULT_CITY;\nconst exec = deal.executor || base.EXECUTOR_USERNAME;\n\nconst aed2usdt = last(rows, r => r.corridor===\"AED→USDT\" && (r[\"type (cash/bank)\"]||'bank')===\"bank\" && (r.executor===exec));\nif (!aed2usdt) { return {...base, calc_error:\"No AED→USDT bank rate\"}; }\nconst usdt2cash = last(rows, r => r.corridor===`USDT→${cashCcy}` && (r[\"type (cash/bank)\"]||'cash')===\"cash\" && (r.city||\"\")===(city||\"\"));\nif (!usdt2cash) { return {...base, calc_error:`No USDT→${cashCcy} cash rate for ${city}`}; }\n\nconst rateAEDUSDT = Number(aed2usdt.rate);\nconst feePct      = Number(aed2usdt.fee_pct || 0);\nconst rateUSDTcash= Number(usdt2cash.rate);\n\nconst usdtBefore = 1 / rateAEDUSDT;\nconst usdtAfter  = usdtBefore * (1 - feePct/100);\nconst costRate   = usdtAfter * rateUSDTcash;\nconst internalRate = costRate * (1 + (Number(base.DEFAULT_MARKUP_BP)+Number(base.WEEKEND_BP))/10000);\nconst publicRate = (cashCcy===\"RUB\") ? (internalRate - Number(base.PUBLIC_DISCOUNT_RUB)) : internalRate;\n\nlet amountOutCash = Number(deal.amount_out_cash || base.update?.amount_out_cash || 0);\nlet amountInAED   = Number(deal.amount_in_aed || base.update?.amount_in_aed || 0);\nlet aedCost = 0;\nif (amountOutCash>0) {\n  amountInAED = amountOutCash / publicRate;\n  aedCost = amountOutCash / costRate;\n} else if (amountInAED>0) {\n  amountOutCash = amountInAED * publicRate;\n  aedCost = amountOutCash / costRate;\n} else {\n  return {...base, calc_error:\"Need amount_out_cash or amount_in_aed\"};\n}\nconst profitAED = amountInAED - aedCost;\n\nconst result = {\n  cost_rate: round(costRate,6),\n  client_rate: round(internalRate,6),\n  public_rate: round(publicRate,6),\n  amount_in_aed: round(amountInAED,2),\n  amount_out_cash: round(amountOutCash,2),\n  profit_aed: round(profitAED,2),\n  ttl_min: Number(base.DEFAULT_TTL_MIN),\n  path: `AED→USDT→${cashCcy} (cash)`,\n  cash_ccy: cashCcy,\n  city_cash: city\n};\nreturn {...base, calc: result};\n"
+          },
+          "id": "Calc_Deal_id",
+          "name": "Calc Deal",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            420,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst base = $items(0)[0].json;\nif (base.calc_error) return base;\nconst data = $items(1)[0].json.data;\nconst headers = data[0];\nconst rows = data.slice(1);\nfunction rowObj(r){ const o={}; headers.forEach((h,i)=>o[h]=r[i]); return o; }\nconst idx = rows.findIndex(r => r[0] === (base.open_deal?.deal_id || base.deal_id));\nlet target = idx >= 0 ? rowObj(rows[idx]) : null;\nif (!target) return {...base, nothing_to_update:true};\nObject.assign(target, base.calc);\ntarget.status = \"priced\";\nconst updated = headers.map(h => String(target[h] ?? ''));\nconst rowIndex = idx + 2;\nreturn {\n  ...base,\n  sheet_range: `${base.SHEET_DEALS}!A${rowIndex}:Q${rowIndex}`,\n  row_values: updated,\n  row_headers: headers\n};\n"
+          },
+          "id": "Prepare_Deal_Update_After_Calc_id",
+          "name": "Prepare Deal Update After Calc",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            620,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "update",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "keyRow": 1,
+            "options": {
+              "valueInputMode": "RAW"
+            }
+          },
+          "name": "Write Deal After Calc",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            820,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst c = $json.calc;\nconst text = `Итог: обмен AED→${c.cash_ccy} наличными (${c.city_cash}).\nКурс: ${c.public_rate} ${c.cash_ccy}/AED (TTL ${c.ttl_min} мин)\nОтправляете: ${c.amount_in_aed} AED\nПолучаете: ${c.amount_out_cash} ${c.cash_ccy}\n\nПодтверждаем?`;\nconst ikb = JSON.stringify([[\n  {text:\"✅ Подтверждаю\", callback_data:`confirm=${$json.open_deal?.deal_id||$json.deal_id}`},\n  {text:\"✍️ Изменить сумму\", callback_data:`edit=${$json.open_deal?.deal_id||$json.deal_id}`},\n  {text:\"❌ Отмена\", callback_data:`cancel=${$json.open_deal?.deal_id||$json.deal_id}`}\n]]);\nreturn {...$json, text_to_send:text, inline_keyboard: ikb};\n"
+          },
+          "id": "Compose_Quote_id",
+          "name": "Compose Quote",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            1020,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Send Quote",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            1220,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst cb = ($json.callback_data||\"\");\nif (cb.startsWith('confirm=')) return [{...$json, action:'confirm'}];\nif (cb.startsWith('edit=')) return [null,{...$json, action:'edit'}];\nif (cb.startsWith('cancel=')) return [null,null,{...$json, action:'cancel'}];\nreturn [null,null,null, $json];\n"
+          },
+          "id": "Quote_Action_Router_id",
+          "name": "Quote Action Router",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            1420,
+            220
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst id = ($json.callback_data||'').split('=')[1] || ($json.deal_id||'');\nreturn {...$json, text_to_send: `Подтверждено ✅\\nКод сделки: ${id}`};\n"
+          },
+          "id": "Compose_Confirm_Text_id",
+          "name": "Compose Confirm Text",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            1620,
+            120
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Send Confirm",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            1820,
+            120
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst id = ($json.callback_data||'').split('=')[1] || ($json.deal_id||'');\nreturn {...$json, text_to_send: `Отменено ❌\\nКод сделки: ${id}`};\n"
+          },
+          "id": "Compose_Cancel_Text_id",
+          "name": "Compose Cancel Text",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            1620,
+            320
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Send Cancel",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            1820,
+            320
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nreturn {\n  ...$json,\n  text_to_send: \"Бот обрабатывает обмены. Напишите: 'обмен AED на наличные' или воспользуйтесь кнопками. Для подтвержденных клиентов поддерживается диалог до расчета и подтверждения.\"\n};\n"
+          },
+          "id": "Compose_Help_id",
+          "name": "Compose Help",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -380,
+            420
+          ]
+        },
+        {
+          "parameters": {
+            "chatId": "={{$json.chat_id || $json.client_chat_id || $json.to_chat_id}}",
+            "text": "={{$json.text_to_send}}",
+            "additionalFields": {
+              "replyMarkup": "json",
+              "replyMarkupJSON": "={{$json.inline_keyboard || undefined}}"
+            }
+          },
+          "name": "Help Message",
+          "type": "n8n-nodes-base.telegram",
+          "typeVersion": 1,
+          "position": [
+            -180,
+            420
+          ]
+        }
+      ],
+      "connections": {
+        "Telegram Trigger": {
+          "main": [
+            [
+              {
+                "node": "Normalize",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Normalize": {
+          "main": [
+            [
+              {
+                "node": "Route",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Route": {
+          "main": [
+            [
+              {
+                "node": "Generate Deal ID",
+                "type": "main",
+                "index": 0
+              }
+            ],
+            [
+              {
+                "node": "Parse Rate Command",
+                "type": "main",
+                "index": 0
+              }
+            ],
+            [
+              {
+                "node": "Compose Help",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Generate Deal ID": {
+          "main": [
+            [
+              {
+                "node": "Prepare Append",
+                "type": "main",
+                "index": 0
+              },
+              {
+                "node": "Compose Ask",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Compose Ask": {
+          "main": [
+            [
+              {
+                "node": "Ask Client",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Prepare Append": {
+          "main": [
+            [
+              {
+                "node": "Append New Deal",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Append New Deal": {
+          "main": [
+            [
+              {
+                "node": "Ask Client",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Parse Callback/Amount": {
+          "main": [
+            [
+              {
+                "node": "Prepare Deals Read",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Prepare Deals Read": {
+          "main": [
+            [
+              {
+                "node": "Read Deals",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Read Deals": {
+          "main": [
+            [
+              {
+                "node": "Update Row Build",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Update Row Build": {
+          "main": [
+            [
+              {
+                "node": "Write Deal Update",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Write Deal Update": {
+          "main": [
+            [
+              {
+                "node": "Compose Exec Ping",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Compose Exec Ping": {
+          "main": [
+            [
+              {
+                "node": "Ping Executor",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Parse Rate Command": {
+          "main": [
+            [
+              {
+                "node": "Prepare Market Rates Append Rows",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Prepare Market Rates Append Rows": {
+          "main": [
+            [
+              {
+                "node": "Append Market Rates",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Append Market Rates": {
+          "main": [
+            [
+              {
+                "node": "Find Open Deal",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Find Open Deal": {
+          "main": [
+            [
+              {
+                "node": "Read Market Rates",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Read Market Rates": {
+          "main": [
+            [
+              {
+                "node": "Calc Deal",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Calc Deal": {
+          "main": [
+            [
+              {
+                "node": "Prepare Deal Update After Calc",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Prepare Deal Update After Calc": {
+          "main": [
+            [
+              {
+                "node": "Write Deal After Calc",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Write Deal After Calc": {
+          "main": [
+            [
+              {
+                "node": "Compose Quote",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Compose Quote": {
+          "main": [
+            [
+              {
+                "node": "Send Quote",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Send Quote": {
+          "main": [
+            [
+              {
+                "node": "Quote Action Router",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Quote Action Router": {
+          "main": [
+            [
+              {
+                "node": "Compose Confirm Text",
+                "type": "main",
+                "index": 0
+              }
+            ],
+            [],
+            [
+              {
+                "node": "Compose Cancel Text",
+                "type": "main",
+                "index": 0
+              }
+            ],
+            []
+          ]
+        },
+        "Compose Confirm Text": {
+          "main": [
+            [
+              {
+                "node": "Send Confirm",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Compose Cancel Text": {
+          "main": [
+            [
+              {
+                "node": "Send Cancel",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Compose Help": {
+          "main": [
+            [
+              {
+                "node": "Help Message",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        }
+      },
+      "settings": {},
+      "staticData": null
+    },
+    {
+      "name": "BLX_TTL_Expiry",
+      "nodes": [
+        {
+          "parameters": {
+            "triggerTimes": {
+              "item": [
+                {
+                  "mode": "everyMinute"
+                }
+              ]
+            }
+          },
+          "name": "Cron",
+          "type": "n8n-nodes-base.cron",
+          "typeVersion": 1,
+          "position": [
+            -800,
+            200
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nreturn {\n  SHEET_ID: $json.SHEET_ID || \"PUT_GOOGLE_SHEETS_ID_HERE\",\n  SHEET_DEALS: \"Deals Pipeline\",\n  sheet_range: \"Deals Pipeline!A1:Q1000\"\n};\n"
+          },
+          "id": "Prepare_Deals_Read_(Expiry)_id",
+          "name": "Prepare Deals Read (Expiry)",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -600,
+            200
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "read",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "options": {}
+          },
+          "name": "Read Deals (Expiry)",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            -400,
+            200
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nconst data = $json.data;\nconst headers = data[0];\nconst rows = data.slice(1);\nfunction idx(h){return headers.indexOf(h);}\nconst ixDeal = idx('deal_id');\nconst ixStatus = idx('status');\nconst ixCreated = idx('created_at');\nconst ixTTL = idx('ttl_min');\nconst now = Date.now();\n\nconst updates = [];\nfor (let i=0;i<rows.length;i++){\n  const r = rows[i];\n  if (!r[ixDeal]) continue;\n  if (r[ixStatus] === 'priced') {\n    const createdAt = new Date((r[ixCreated]||'').replace(' ','T')+'Z').getTime();\n    const ttlMin = Number(r[ixTTL] || 20);\n    if (!isNaN(createdAt) && (now - createdAt > ttlMin*60*1000)) {\n      r[ixStatus] = 'expired';\n      updates.push({rowIndex: i+2, row: r});\n    }\n  }\n}\nreturn {headers, updates};\n"
+          },
+          "id": "Expire_Priced_Deals_id",
+          "name": "Expire Priced Deals",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            -200,
+            200
+          ]
+        },
+        {
+          "parameters": {
+            "functionCode": "\nif (!Array.isArray($json.updates) || $json.updates.length===0) return {skip:true};\nconst items = [];\nfor (const u of $json.updates) {\n  items.push({\n    json: {\n      SHEET_ID: $json.SHEET_ID || \"PUT_GOOGLE_SHEETS_ID_HERE\",\n      sheet_range: `Deals Pipeline!A${u.rowIndex}:Q${u.rowIndex}`,\n      row_values: u.row\n    }\n  });\n}\nreturn items;\n"
+          },
+          "id": "Build_Batch_Updates_id",
+          "name": "Build Batch Updates",
+          "type": "n8n-nodes-base.function",
+          "typeVersion": 2,
+          "position": [
+            0,
+            200
+          ]
+        },
+        {
+          "parameters": {
+            "operation": "update",
+            "sheetId": "={{$json.SHEET_ID}}",
+            "range": "={{$json.sheet_range}}",
+            "keyRow": 1,
+            "options": {
+              "valueInputMode": "RAW"
+            }
+          },
+          "name": "Write Expired Rows",
+          "type": "n8n-nodes-base.googleSheets",
+          "typeVersion": 4,
+          "position": [
+            200,
+            200
+          ]
+        }
+      ],
+      "connections": {
+        "Cron": {
+          "main": [
+            [
+              {
+                "node": "Prepare Deals Read (Expiry)",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Prepare Deals Read (Expiry)": {
+          "main": [
+            [
+              {
+                "node": "Read Deals (Expiry)",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Read Deals (Expiry)": {
+          "main": [
+            [
+              {
+                "node": "Expire Priced Deals",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Expire Priced Deals": {
+          "main": [
+            [
+              {
+                "node": "Build Batch Updates",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        },
+        "Build Batch Updates": {
+          "main": [
+            [
+              {
+                "node": "Write Expired Rows",
+                "type": "main",
+                "index": 0
+              }
+            ]
+          ]
+        }
+      },
+      "settings": {}
+    }
+  ],
+  "credentials": []
+}
